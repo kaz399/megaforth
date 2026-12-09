@@ -1,2 +1,8 @@
-def main() -> None:
-    print("Hello from megaforth!")
+import sys
+from .main import main
+
+__all__ = [
+    "main",
+]
+
+
