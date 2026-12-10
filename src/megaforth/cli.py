@@ -1,6 +1,5 @@
-#!/usr/bin/env python3
 #
-# megaforth.py
+# megaforth.cli.py
 #
 # Copyright 2026 Yabe Kazuhiro
 #
@@ -42,6 +41,3 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     return repl()
 
-
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
