@@ -21,8 +21,11 @@ class Word:
 class ForthInterpreter:
     """experimental forth interpreter"""
 
+    FORTH_TRUE = -1
+    FORTH_FALSE = 0
+
     def __init__(self) -> None:
-        self.stack: list[int | float] = []
+        self.stack: list[int] = []
         self.dictionary: dict[str | None, Word] = {}
         self.compiling: bool = False
         self.commenting: bool = False
@@ -45,11 +48,21 @@ class ForthInterpreter:
         self._add_builtin("+", lambda: self._binop(lambda a, b: a + b))
         self._add_builtin("-", lambda: self._binop(lambda a, b: a - b))
         self._add_builtin("*", lambda: self._binop(lambda a, b: a * b))
-        self._add_builtin("/", lambda: self._binop(lambda a, b: a / b))
+        self._add_builtin("/", lambda: self._binop(lambda a, b: a // b))
+        self._add_builtin("AND", lambda: self._binop(lambda a, b: a & b))
+        self._add_builtin("OR", lambda: self._binop(lambda a, b: a | b))
+        self._add_builtin("INVERT", lambda: self._invert)
+
+        self._add_builtin("=", lambda: self._compareop(lambda a, b: a == b))
+        self._add_builtin("<", lambda: self._compareop(lambda a, b: a < b))
+        self._add_builtin(">", lambda: self._compareop(lambda a, b: a > b))
+        self._add_builtin("0=", self._iszero)
 
         self._add_builtin("DUP", self._dup)
-        self._add_builtin("DROP", lambda: self.pop())
+        self._add_builtin("DROP", self.pop)
         self._add_builtin("SWAP", self._swap)
+        self._add_builtin("OVER", self._over)
+        self._add_builtin("ROT", self._rot)
         self._add_builtin(".", lambda: print(self.pop(), end=" "))
         self._add_builtin(
             ".S", lambda: print(f"<{len(self.stack)}> {self.stack}", end=" ")
@@ -65,15 +78,15 @@ class ForthInterpreter:
 
         self._add_builtin("(", self._comment, immediate=True)
 
-    def push(self, value: int | float) -> None:
+    def push(self, value: int) -> None:
         self.stack.append(value)
         logger.debug("push: %s", str(value))
         logger.debug("(compiling:%s) %s", self.compiling, self.stack)
 
-    def pop(self) -> float:
+    def pop(self) -> int:
         if not self.stack:
             raise RuntimeError("Stack underflow")
-        value: int | float = self.stack.pop()
+        value: int = self.stack.pop()
         logger.debug("pop:  %s", str(value))
         logger.debug("(compiling:%s) %s", self.compiling, self.stack)
         return value
@@ -89,6 +102,23 @@ class ForthInterpreter:
         b, a = self.pop(), self.pop()
         self.push(op(a, b))
 
+    def _compareop(self, op: Callable) -> None:
+        b, a = self.pop(), self.pop()
+        if op(a, b):
+            self.push(self.FORTH_TRUE)
+        else:
+            self.push(self.FORTH_FALSE)
+
+    def _iszero(self) -> None:
+        a = self.pop()
+        if a == 0:
+            self.push(self.FORTH_TRUE)
+        else:
+            self.push(self.FORTH_FALSE)
+
+    def _invert(self) -> None:
+        self.push(~self.pop())
+
     def _dup(self) -> None:
         a = self.pop()
         self.push(a)
@@ -97,6 +127,18 @@ class ForthInterpreter:
     def _swap(self) -> None:
         b, a = self.pop(), self.pop()
         self.push(b)
+        self.push(a)
+
+    def _over(self) -> None:
+        b, a = self.pop(), self.pop()
+        self.push(a)
+        self.push(b)
+        self.push(a)
+
+    def _rot(self) -> None:
+        c, b, a = self.pop(), self.pop(), self.pop()
+        self.push(b)
+        self.push(c)
         self.push(a)
 
     def _colon(self) -> None:
