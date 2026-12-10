@@ -11,15 +11,19 @@ logger = getLogger(__name__)
 
 
 class Word:
-    def __init__(self, action: Callable[[], object] | list[str], immediate: bool = False):
+    def __init__(
+        self, action: Callable[[], object] | list[str], immediate: bool = False
+    ):
         self.action = action
         self.immediate = immediate
 
 
 class ForthInterpreter:
+    """experimental forth interpreter"""
+
     def __init__(self) -> None:
         self.stack: list[int | float] = []
-        self.dictionary: dict = {}
+        self.dictionary: dict[str | None, Word] = {}
         self.compiling: bool = False
         self.current_word_name: str | None = None
         self.current_word_body: list[str] = []
@@ -30,7 +34,9 @@ class ForthInterpreter:
 
         self._init_builtins()
 
-    def _add_builtin(self, name: str, action: Callable, immediate: bool = False) -> None:
+    def _add_builtin(
+        self, name: str, action: Callable, immediate: bool = False
+    ) -> None:
         logger.debug("%s (immediate=%s) %s", name, immediate, str(action))
         self.dictionary[name] = Word(action, immediate)
 
