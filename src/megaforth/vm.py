@@ -25,6 +25,7 @@ class ForthInterpreter:
         self.stack: list[int | float] = []
         self.dictionary: dict[str | None, Word] = {}
         self.compiling: bool = False
+        self.commenting: bool = False
         self.current_word_name: str | None = None
         self.current_word_body: list[str] = []
         self.last_word: Word | None = None
@@ -130,12 +131,7 @@ class ForthInterpreter:
         self.current_word_body.append(str(val))
 
     def _comment(self) -> None:
-        while True:
-            tok = self.next_token()
-            if tok is None:
-                raise RuntimeError("Unclosed comment '('")
-            if tok == ")":
-                break
+        self.commenting = True
 
     def execute_word(self, word: Word) -> None:
         if callable(word.action):
@@ -161,6 +157,11 @@ class ForthInterpreter:
             token = self.next_token()
             if token is None:
                 break
+            if self.commenting:
+                if token == ")":
+                    self.commenting = False
+                continue
+
             upper = token.upper()
 
             if self.compiling:
@@ -171,22 +172,3 @@ class ForthInterpreter:
             else:
                 self._exec_token(token)
 
-
-def repl() -> int:
-    forth = ForthInterpreter()
-    print("Megaforth (Ctrl+C or 'BYE' to exit)")
-    while True:
-        try:
-            mode = "C" if forth.compiling else "N"
-            line = input(f"[{mode}:{len(forth.stack)}]> ")
-            if line.strip().upper() == "BYE":
-                break
-            forth.eval(line)
-            print("ok")
-        except (RuntimeError, ValueError) as e:
-            print(f"Error: {e}")
-            forth.compiling = False
-        except (KeyboardInterrupt, EOFError):
-            print()
-            break
-    return 0

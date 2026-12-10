@@ -9,7 +9,7 @@ import logging
 from collections.abc import Sequence
 
 from .aa import catchphrase, tac_com
-from .vm import repl
+from .runner import repl, run_files
 
 logger = logging.getLogger(__name__)
 logger.addHandler(logging.NullHandler())
@@ -41,10 +41,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     if args.tac_com:
         print(tac_com() + catchphrase())
-        return 0
 
     logging.basicConfig(
         level=resolve_log_level(verbose=args.verbose, quiet=args.quiet),
         format="%(asctime)s %(levelname)7s [%(name)s] %(message)s",
     )
-    return repl()
+    if len(args.files):
+        result = run_files(args.files)
+    else:
+        result = repl()
+
+    return result
