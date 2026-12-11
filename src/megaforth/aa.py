@@ -1,7 +1,7 @@
-CATCHPHRASE = r'''
+CATCHPHRASE = r"""
 "The good guys always win, even in the eighties!"  
 - Ace Hunter
-'''
+"""
 
 TAC_COM = r"""
 
@@ -76,8 +76,10 @@ TAC_COM_ANSI = r"""
 
 """
 
+
 def catchphrase() -> str:
     return CATCHPHRASE
+
 
 def tac_com(ansi=True) -> str:
     if ansi:

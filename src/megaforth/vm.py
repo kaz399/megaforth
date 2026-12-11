@@ -4,17 +4,21 @@
 # Copyright 2026 Yabe Kazuhiro
 #
 
+import copy
 from collections.abc import Callable
 from logging import getLogger
+from typing import Self
 
 logger = getLogger(__name__)
 
 
 class Word:
     def __init__(
-        self, action: Callable[[], object] | list[str], immediate: bool = False
+        self,
+        action: Callable[[], object] | list[str | int | Self],
+        immediate: bool = False,
     ):
-        self.action = action
+        self.action: Callable[[], object] | list[str | int | Self] = action
         self.immediate = immediate
 
 
@@ -30,7 +34,7 @@ class ForthInterpreter:
         self.compiling: bool = False
         self.commenting: bool = False
         self.current_word_name: str | None = None
-        self.current_word_body: list[str] = []
+        self.current_word_body: list[str | int | Word] = []
         self.last_word: Word | None = None
 
         self.tokens: list[str] = []
@@ -71,6 +75,13 @@ class ForthInterpreter:
         self._add_builtin(":", self._colon)
         self._add_builtin(";", self._semicolon, immediate=True)
         self._add_builtin("IMMEDIATE", self._make_immediate)
+        self._add_builtin("RECURSE", self._recurse, immediate=True)
+        self._add_builtin(
+            "HERE", lambda: self.stack.append(len(self.current_word_body))
+        )
+        self._add_builtin(",", lambda: self.current_word_body.append(self.pop()))
+        self._add_builtin("PATCH!", self._patch)
+        self._add_builtin("COMPILE", self._compile)
 
         self._add_builtin("[", self._lbracket, immediate=True)
         self._add_builtin("]", self._rbracket)
@@ -162,6 +173,23 @@ class ForthInterpreter:
             raise RuntimeError("No word defined yet")
         self.last_word.immediate = True
 
+    def _recurse(self) -> None:
+        if self.current_word_name is not None:
+            self.current_word_body.append(self.current_word_name)
+        else:
+            raise RuntimeError("RECURSE must be used in word definition")
+
+    def _patch(self) -> None:
+        addr = self.pop()
+        val = self.pop()
+        self.current_word_body[addr] = val
+
+    def _compile(self) -> None:
+        tok = self.next_token()
+        if tok is None:
+            raise RuntimeError("Expected token after 'COMPILE'")
+        self.current_word_body.append(tok)
+
     def _lbracket(self) -> None:
         self.compiling = False
 
@@ -176,21 +204,54 @@ class ForthInterpreter:
         self.commenting = True
 
     def execute_word(self, word: Word) -> None:
-        if callable(word.action):
+        if isinstance(word.action, Word):
+            logger.debug("word -> Word")
+            self.execute_word(word.action)
+        elif callable(word.action):
+            logger.debug("word -> Callable")
             word.action()
-        else:
-            for sub_token in word.action:
-                self._exec_token(sub_token)
+        elif isinstance(word.action, list):
+            logger.debug("word -> sub token")
 
-    def _exec_token(self, token: str) -> None:
-        upper = token.upper()
-        if upper in self.dictionary:
-            self.execute_word(self.dictionary[upper])
+            ip: int = 0
+            while ip < len(word.action):
+                inst = word.action[ip]
+                ip += 1
+                if inst == "0BRANCH":
+                    target = word.action[ip]
+                    ip += 1
+                    if self.pop() == 0:
+                        assert isinstance(target, int)
+                        logger.debug("0BRANCH [TRUE] branch to %d", target)
+                        ip = target
+                    logger.debug("0BRANCH [FALSE]")
+                elif inst == "BRANCH":
+                    target = word.action[ip]
+                    assert isinstance(target, int)
+                    ip = target
+                    logger.debug("branch to %d", target)
+                else:
+                    assert isinstance(inst, (str, Word))
+                    self._exec_token(inst)
+
+    def _exec_token(self, token: str | Word) -> None:
+        logger.debug("exec token")
+        if isinstance(token, Word):
+            logger.debug("token -> Word")
+            self.execute_word(token)
         else:
-            try:
-                self.push(int(token))
-            except ValueError:
-                raise RuntimeError(f"Unknown word: {token}")
+            upper = token.upper()
+            if upper in self.dictionary:
+                logger.debug("token -> Word in dict")
+                self.execute_word(self.dictionary[upper])
+            else:
+                try:
+                    logger.debug("token -> try to push as number value")
+                    self.push(int(token))
+                    logger.debug("success")
+                except ValueError:
+                    logger.debug("failed")
+                    raise RuntimeError(f"Unknown word: {token}")
 
     def eval(self, code: str) -> None:
         self.tokens = code.split()
@@ -207,10 +268,14 @@ class ForthInterpreter:
             upper = token.upper()
 
             if self.compiling:
-                if upper in self.dictionary and self.dictionary[upper].immediate:
-                    self.execute_word(self.dictionary[upper])
+                if upper in self.dictionary:
+                    word = self.dictionary[upper]
+                    if word.immediate:
+                        self.execute_word(self.dictionary[upper])
+                    else:
+                        binded_word = copy.deepcopy(word)
+                        self.current_word_body.append(binded_word)
                 else:
                     self.current_word_body.append(token)
             else:
                 self._exec_token(token)
-

@@ -31,6 +31,7 @@ def repl() -> int:
             break
     return 0
 
+
 def run_files(paths: list[str]) -> int:
     forth = ForthInterpreter()
     with fileinput.input(files=paths) as files:
@@ -48,10 +49,15 @@ def run_files(paths: list[str]) -> int:
             logger.error("interrupt")
             return 1
         if forth.compiling:
-            logger.error("compile mode error in %s:%d", files.filename(), files.filelineno())
+            logger.error(
+                "compile mode error in %s:%d", files.filename(), files.filelineno()
+            )
             return 1
         if forth.commenting:
-            logger.error("file ends within comment block in %s:%d", files.filename(), files.filelineno())
+            logger.error(
+                "file ends within comment block in %s:%d",
+                files.filename(),
+                files.filelineno(),
+            )
             return 1
     return 0
-
