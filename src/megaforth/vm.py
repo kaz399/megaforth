@@ -1,10 +1,9 @@
-#
+#i
 # vm.py
 #
 # Copyright 2026 Yabe Kazuhiro
 #
 
-import copy
 from collections.abc import Callable
 from logging import getLogger
 from typing import Self
@@ -28,19 +27,33 @@ class ForthInterpreter:
     FORTH_TRUE = -1
     FORTH_FALSE = 0
 
+    PREDEFINED = """
+    : IF 0BRANCH HERE 0 , ; IMMEDIATE
+    : THEN HERE SWAP PATCH! ; IMMEDIATE
+    : ELSE BRANCH HERE 0 , SWAP HERE SWAP PATCH! ; IMMEDIATE
+    : BEGIN HERE ; IMMEDIATE
+    : UNTIL 0BRANCH , ; IMMEDIATE
+    : WHILE 0BRANCH HERE 0 , ; IMMEDIATE
+    : REPEAT SWAP BRANCH , HERE SWAP PATCH! ; IMMEDIATE
+    """
+
     def __init__(self) -> None:
         self.stack: list[int] = []
+        self.loop_stack: list[int] = []
+        self.memory: list[int] = []
         self.dictionary: dict[str | None, Word] = {}
         self.compiling: bool = False
         self.commenting: bool = False
         self.current_word_name: str | None = None
         self.current_word_body: list[str | int | Word] = []
         self.last_word: Word | None = None
+        self.stack_depth_at_word_definition = 0
 
         self.tokens: list[str] = []
         self.pos: int = 0
 
         self._init_builtins()
+        self.eval(self.PREDEFINED)
 
     def _add_builtin(
         self, name: str, action: Callable, immediate: bool = False
@@ -55,7 +68,9 @@ class ForthInterpreter:
         self._add_builtin("/", lambda: self._binop(lambda a, b: a // b))
         self._add_builtin("AND", lambda: self._binop(lambda a, b: a & b))
         self._add_builtin("OR", lambda: self._binop(lambda a, b: a | b))
-        self._add_builtin("INVERT", lambda: self._invert)
+        self._add_builtin("LSHIFT", lambda: self._binop(lambda a, b: a << b))
+        self._add_builtin("RSHIFT", lambda: self._binop(lambda a, b: a >> b))
+        self._add_builtin("INVERT", self._invert)
 
         self._add_builtin("=", lambda: self._compareop(lambda a, b: a == b))
         self._add_builtin("<", lambda: self._compareop(lambda a, b: a < b))
@@ -81,26 +96,48 @@ class ForthInterpreter:
         )
         self._add_builtin(",", lambda: self.current_word_body.append(self.pop()))
         self._add_builtin("PATCH!", self._patch)
-        self._add_builtin("COMPILE", self._compile)
+        self._add_builtin("BRANCH", lambda: self.current_word_body.append("BRANCH"))
+        self._add_builtin("0BRANCH", lambda: self.current_word_body.append("0BRANCH"))
+
 
         self._add_builtin("[", self._lbracket, immediate=True)
         self._add_builtin("]", self._rbracket)
         self._add_builtin("LITERAL", self._literal, immediate=True)
 
+        self._add_builtin("VARIABLE", self._variable)
+        self._add_builtin("@", self._fetch)
+        self._add_builtin("!", self._store)
+
+
         self._add_builtin("(", self._comment, immediate=True)
+        self._add_builtin("\\", self._line_comment, immediate=True)
+        self._add_builtin(".\"", self._print_string, immediate=True)
+        self._add_builtin("CR", lambda: print())
+
+    def _push(self, stack: list[int], value: int, name: str) -> None:
+        stack.append(value)
+        logger.debug("(%s) push: %s", name, str(value))
+        logger.debug("(%s) (compiling:%s) %s", name, self.compiling, stack)
+
+    def _pop(self, stack: list[int], name: str) -> int:
+        if not stack:
+            raise RuntimeError("Stack underflow")
+        value: int = stack.pop()
+        logger.debug("(%s) pop:  %s", name, str(value))
+        logger.debug("(%s) (compiling:%s) %s", name, self.compiling, stack)
+        return value
 
     def push(self, value: int) -> None:
-        self.stack.append(value)
-        logger.debug("push: %s", str(value))
-        logger.debug("(compiling:%s) %s", self.compiling, self.stack)
+        self._push(self.stack, value, name="data stack")
 
     def pop(self) -> int:
-        if not self.stack:
-            raise RuntimeError("Stack underflow")
-        value: int = self.stack.pop()
-        logger.debug("pop:  %s", str(value))
-        logger.debug("(compiling:%s) %s", self.compiling, self.stack)
-        return value
+        return self._pop(self.stack, name="data stack")
+
+    def loopstack_push(self, value: int) -> None:
+        self._push(self.loop_stack, value, name="loop stack")
+
+    def loopstack_pop(self) -> int:
+        return self._pop(self.loop_stack, name="loop stack")
 
     def next_token(self) -> str | None:
         if self.pos >= len(self.tokens):
@@ -153,6 +190,7 @@ class ForthInterpreter:
         self.push(a)
 
     def _colon(self) -> None:
+        self.stack_depth_at_word_definition = len(self.stack)
         name = self.next_token()
         if not name:
             raise RuntimeError("Expected word name after ':'")
@@ -161,6 +199,8 @@ class ForthInterpreter:
         self.current_word_body = []
 
     def _semicolon(self) -> None:
+        if self.stack_depth_at_word_definition != len(self.stack):
+            raise RuntimeError("Stack depth error")
         word = Word(self.current_word_body, immediate=False)
         self.dictionary[self.current_word_name] = word
         self.last_word = word
@@ -184,12 +224,6 @@ class ForthInterpreter:
         val = self.pop()
         self.current_word_body[addr] = val
 
-    def _compile(self) -> None:
-        tok = self.next_token()
-        if tok is None:
-            raise RuntimeError("Expected token after 'COMPILE'")
-        self.current_word_body.append(tok)
-
     def _lbracket(self) -> None:
         self.compiling = False
 
@@ -200,14 +234,46 @@ class ForthInterpreter:
         val = self.pop()
         self.current_word_body.append(str(val))
 
+    def _variable(self) -> None:
+        name = self.next_token()
+        if not name:
+            raise RuntimeError("Expected variable name after 'VARIABLE'")
+        addr = len(self.memory)
+        self.memory.append(0)
+        self.dictionary[name.upper()] = Word(lambda: self.push(addr))
+
+    def _fetch(self) -> None:
+        addr = self.pop()
+        self.push(self.memory[addr])
+
+    def _store(self) -> None:
+        addr = self.pop()
+        val = self.pop()
+        self.memory[addr] = val
+
     def _comment(self) -> None:
         self.commenting = True
 
+    def _line_comment(self) -> None:
+        self.pos = len(self.tokens)
+
+    def _print_string(self) -> None:
+        logger.debug("print strings")
+        string_tokens: list[str] = []
+        while (token := self.next_token()) is not None:
+            if token.endswith("\""):
+                string_tokens.append(token[:-1])
+                break
+            string_tokens.append(token)
+        output_str = " ".join(string_tokens)
+        logger.debug("output_str=%s", output_str)
+        if self.compiling:
+            self.current_word_body.append(Word(lambda: print(output_str, end="")))
+        else:
+            print(output_str, end="")
+
     def execute_word(self, word: Word) -> None:
-        if isinstance(word.action, Word):
-            logger.debug("word -> Word")
-            self.execute_word(word.action)
-        elif callable(word.action):
+        if callable(word.action):
             logger.debug("word -> Callable")
             word.action()
         elif isinstance(word.action, list):
@@ -230,12 +296,17 @@ class ForthInterpreter:
                     assert isinstance(target, int)
                     ip = target
                     logger.debug("branch to %d", target)
-                else:
-                    assert isinstance(inst, (str, Word))
+                elif isinstance(inst, str):
                     self._exec_token(inst)
+                elif isinstance(inst, Word):
+                    self.execute_word(inst)
+                elif isinstance(inst ,int):
+                    raise RuntimeError("Unexpected int in the stack")
+                else:
+                    raise RuntimeError("Unknown type of data in the stack")
 
     def _exec_token(self, token: str | Word) -> None:
-        logger.debug("exec token")
+        logger.debug("exec token:%s",token)
         if isinstance(token, Word):
             logger.debug("token -> Word")
             self.execute_word(token)
@@ -247,7 +318,7 @@ class ForthInterpreter:
             else:
                 try:
                     logger.debug("token -> try to push as number value")
-                    self.push(int(token))
+                    self.push(int(token, 0))
                     logger.debug("success")
                 except ValueError:
                     logger.debug("failed")
@@ -273,8 +344,7 @@ class ForthInterpreter:
                     if word.immediate:
                         self.execute_word(self.dictionary[upper])
                     else:
-                        binded_word = copy.deepcopy(word)
-                        self.current_word_body.append(binded_word)
+                        self.current_word_body.append(word)
                 else:
                     self.current_word_body.append(token)
             else:
