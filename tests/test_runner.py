@@ -15,7 +15,7 @@ def test_run_files_executes_single_file(
     exit_code = run_files([str(script)])
 
     assert exit_code == 0
-    assert capsys.readouterr().out == "5 "
+    assert capsys.readouterr().out == "5"
 
 
 def test_run_files_shares_interpreter_state_across_multiple_files(
@@ -30,7 +30,7 @@ def test_run_files_shares_interpreter_state_across_multiple_files(
     exit_code = run_files([str(lib), str(main_file)])
 
     assert exit_code == 0
-    assert capsys.readouterr().out == "36 "
+    assert capsys.readouterr().out == "36"
 
 
 def test_run_files_supports_multiline_comments(
@@ -45,7 +45,7 @@ def test_run_files_supports_multiline_comments(
     exit_code = run_files([str(script)])
 
     assert exit_code == 0
-    assert capsys.readouterr().out == "20 "
+    assert capsys.readouterr().out == "20"
 
 
 def test_run_files_returns_error_on_missing_file(tmp_path: Path) -> None:
@@ -92,7 +92,7 @@ def test_cli_main_runs_files_when_paths_given(
     exit_code = cli.main([str(script)])
 
     assert exit_code == 0
-    assert capsys.readouterr().out == "30 "
+    assert capsys.readouterr().out == "30"
 
 
 def test_cli_main_invokes_repl_when_no_files_given(

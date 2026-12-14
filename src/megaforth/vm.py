@@ -1,24 +1,26 @@
-#i
+# i
 # vm.py
 #
 # Copyright 2026 Yabe Kazuhiro
 #
 
+import operator
 from collections.abc import Callable
+from dataclasses import dataclass
+from functools import partial
 from logging import getLogger
-from typing import Self
 
 logger = getLogger(__name__)
 
+type Primitive = Callable[[], object]
+type Instruction = str | int | Word
+type WordAction = Primitive | list[Instruction]
 
+
+@dataclass(eq=False)
 class Word:
-    def __init__(
-        self,
-        action: Callable[[], object] | list[str | int | Self],
-        immediate: bool = False,
-    ):
-        self.action: Callable[[], object] | list[str | int | Self] = action
-        self.immediate = immediate
+    action: WordAction
+    immediate: bool = False
 
 
 class ForthInterpreter:
@@ -45,7 +47,7 @@ class ForthInterpreter:
         self.compiling: bool = False
         self.commenting: bool = False
         self.current_word_name: str | None = None
-        self.current_word_body: list[str | int | Word] = []
+        self.current_word_body: list[Instruction] = []
         self.last_word: Word | None = None
         self.stack_depth_at_word_definition = 0
 
@@ -55,64 +57,82 @@ class ForthInterpreter:
         self._init_builtins()
         self.eval(self.PREDEFINED)
 
-    def _add_builtin(
-        self, name: str, action: Callable, immediate: bool = False
-    ) -> None:
-        logger.debug("%s (immediate=%s) %s", name, immediate, str(action))
-        self.dictionary[name] = Word(action, immediate)
-
     def _init_builtins(self) -> None:
-        self._add_builtin("+", lambda: self._binop(lambda a, b: a + b))
-        self._add_builtin("-", lambda: self._binop(lambda a, b: a - b))
-        self._add_builtin("*", lambda: self._binop(lambda a, b: a * b))
-        self._add_builtin("/", lambda: self._binop(lambda a, b: a // b))
-        self._add_builtin("AND", lambda: self._binop(lambda a, b: a & b))
-        self._add_builtin("OR", lambda: self._binop(lambda a, b: a | b))
-        self._add_builtin("LSHIFT", lambda: self._binop(lambda a, b: a << b))
-        self._add_builtin("RSHIFT", lambda: self._binop(lambda a, b: a >> b))
+        self._init_arithmetic()
+        self._init_comparison()
+        self._init_stack()
+        self._init_memory()
+        self._init_compiler()
+        self._init_io()
+        self._init_parser()
+
+    def _init_arithmetic(self) -> None:
         self._add_builtin("INVERT", self._invert)
+        operators = {
+            "+": operator.add,
+            "-": operator.sub,
+            "*": operator.mul,
+            "/": operator.floordiv,
+            "AND": operator.and_,
+            "OR": operator.or_,
+            "LSHIFT": operator.lshift,
+            "RSHIFT": operator.rshift,
+        }
+        for name, op in operators.items():
+            self._add_builtin(name, partial(self._binop, op))
 
-        self._add_builtin("=", lambda: self._compareop(lambda a, b: a == b))
-        self._add_builtin("<", lambda: self._compareop(lambda a, b: a < b))
-        self._add_builtin(">", lambda: self._compareop(lambda a, b: a > b))
+    def _init_comparison(self) -> None:
         self._add_builtin("0=", self._iszero)
+        operators = {
+            "=": operator.eq,
+            "<": operator.lt,
+            ">": operator.gt,
+        }
+        for name, op in operators.items():
+            self._add_builtin(name, partial(self._compareop, op))
 
+    def _init_stack(self) -> None:
         self._add_builtin("DUP", self._dup)
         self._add_builtin("DROP", self.pop)
         self._add_builtin("SWAP", self._swap)
         self._add_builtin("OVER", self._over)
         self._add_builtin("ROT", self._rot)
-        self._add_builtin(".", lambda: print(self.pop(), end=" "))
-        self._add_builtin(
-            ".S", lambda: print(f"<{len(self.stack)}> {self.stack}", end=" ")
-        )
 
-        self._add_builtin(":", self._colon)
-        self._add_builtin(";", self._semicolon, immediate=True)
-        self._add_builtin("IMMEDIATE", self._make_immediate)
-        self._add_builtin("RECURSE", self._recurse, immediate=True)
-        self._add_builtin(
-            "HERE", lambda: self.stack.append(len(self.current_word_body))
-        )
-        self._add_builtin(",", lambda: self.current_word_body.append(self.pop()))
-        self._add_builtin("PATCH!", self._patch)
-        self._add_builtin("BRANCH", lambda: self.current_word_body.append("BRANCH"))
-        self._add_builtin("0BRANCH", lambda: self.current_word_body.append("0BRANCH"))
-
-
-        self._add_builtin("[", self._lbracket, immediate=True)
-        self._add_builtin("]", self._rbracket)
-        self._add_builtin("LITERAL", self._literal, immediate=True)
-
+    def _init_memory(self) -> None:
         self._add_builtin("VARIABLE", self._variable)
         self._add_builtin("@", self._fetch)
         self._add_builtin("!", self._store)
 
+    def _init_compiler(self) -> None:
+        self._add_builtin(":", self._colon)
+        self._add_builtin(";", self._semicolon, immediate=True)
+        self._add_builtin("IMMEDIATE", self._make_immediate)
+        self._add_builtin("RECURSE", self._recurse, immediate=True)
+        self._add_builtin("HERE", self._here)
+        self._add_builtin(",", self._comma)
+        self._add_builtin("PATCH!", self._patch)
+        self._add_builtin("BRANCH", partial(self._emit, "BRANCH"))
+        self._add_builtin("0BRANCH", partial(self._emit, "0BRANCH"))
+        self._add_builtin("POSTPONE", self._postpone, immediate=True)
+        self._add_builtin("LITERAL", self._literal, immediate=True)
 
+    def _init_io(self) -> None:
+        self._add_builtin(".", self._dot)
+        self._add_builtin(".S", self._dot_s)
+        self._add_builtin("CR", print)
+
+    def _init_parser(self) -> None:
         self._add_builtin("(", self._comment, immediate=True)
         self._add_builtin("\\", self._line_comment, immediate=True)
-        self._add_builtin(".\"", self._print_string, immediate=True)
-        self._add_builtin("CR", lambda: print())
+        self._add_builtin('."', self._print_string, immediate=True)
+        self._add_builtin("[", self._lbracket, immediate=True)
+        self._add_builtin("]", self._rbracket)
+
+    def _add_builtin(
+        self, name: str, action: Callable, immediate: bool = False
+    ) -> None:
+        logger.debug("%s (immediate=%s) %s", name, immediate, str(action))
+        self.dictionary[name] = Word(action, immediate)
 
     def _push(self, stack: list[int], value: int, name: str) -> None:
         stack.append(value)
@@ -152,17 +172,13 @@ class ForthInterpreter:
 
     def _compareop(self, op: Callable) -> None:
         b, a = self.pop(), self.pop()
-        if op(a, b):
-            self.push(self.FORTH_TRUE)
-        else:
-            self.push(self.FORTH_FALSE)
+        self.push(self._forth_flag(op(a, b)))
+
+    def _forth_flag(self, value: bool) -> int:
+        return self.FORTH_TRUE if value else self.FORTH_FALSE
 
     def _iszero(self) -> None:
-        a = self.pop()
-        if a == 0:
-            self.push(self.FORTH_TRUE)
-        else:
-            self.push(self.FORTH_FALSE)
+        self.push(self._forth_flag(self.pop() == 0))
 
     def _invert(self) -> None:
         self.push(~self.pop())
@@ -208,6 +224,15 @@ class ForthInterpreter:
         self.current_word_name = None
         self.current_word_body = []
 
+    def _emit(self, inst: Instruction) -> None:
+        self.current_word_body.append(inst)
+
+    def _here(self) -> None:
+        self.push(len(self.current_word_body))
+
+    def _comma(self) -> None:
+        self._emit(self.pop())
+
     def _make_immediate(self) -> None:
         if not self.last_word:
             raise RuntimeError("No word defined yet")
@@ -215,7 +240,7 @@ class ForthInterpreter:
 
     def _recurse(self) -> None:
         if self.current_word_name is not None:
-            self.current_word_body.append(self.current_word_name)
+            self._emit(self.current_word_name)
         else:
             raise RuntimeError("RECURSE must be used in word definition")
 
@@ -223,6 +248,25 @@ class ForthInterpreter:
         addr = self.pop()
         val = self.pop()
         self.current_word_body[addr] = val
+
+    def _read_compile_target(self) -> Word:
+        if not self.commenting or self.current_word_name is None:
+            raise RuntimeError("Compile-only word")
+        name = self.next_token()
+        if name is None:
+            raise RuntimeError("Execpted word name")
+        word = self.dictionary.get(name.upper())
+        if word is None:
+            raise RuntimeError(f"Unknown word: {name}")
+        return word
+
+    def _postpone(self) -> None:
+        word = self._read_compile_target()
+
+        if word.immediate:
+            self._emit(word)
+        else:
+            self._emit(Word(partial(self._emit, word)))
 
     def _lbracket(self) -> None:
         self.compiling = False
@@ -232,7 +276,7 @@ class ForthInterpreter:
 
     def _literal(self) -> None:
         val = self.pop()
-        self.current_word_body.append(str(val))
+        self._emit(str(val))
 
     def _variable(self) -> None:
         name = self.next_token()
@@ -240,7 +284,7 @@ class ForthInterpreter:
             raise RuntimeError("Expected variable name after 'VARIABLE'")
         addr = len(self.memory)
         self.memory.append(0)
-        self.dictionary[name.upper()] = Word(lambda: self.push(addr))
+        self.dictionary[name.upper()] = Word(partial(self.push, addr))
 
     def _fetch(self) -> None:
         addr = self.pop()
@@ -257,20 +301,27 @@ class ForthInterpreter:
     def _line_comment(self) -> None:
         self.pos = len(self.tokens)
 
+    def _dot(self) -> None:
+        print(self.pop(), end="")
+
+    def _dot_s(self) -> None:
+        print(f"<{len(self.stack)}> {self.stack}", end=" ")
+
     def _print_string(self) -> None:
         logger.debug("print strings")
         string_tokens: list[str] = []
         while (token := self.next_token()) is not None:
-            if token.endswith("\""):
+            if token.endswith('"'):
                 string_tokens.append(token[:-1])
                 break
             string_tokens.append(token)
         output_str = " ".join(string_tokens)
         logger.debug("output_str=%s", output_str)
+        action = partial(print, output_str, end="")
         if self.compiling:
-            self.current_word_body.append(Word(lambda: print(output_str, end="")))
+            self._emit(Word(action))
         else:
-            print(output_str, end="")
+            action()
 
     def execute_word(self, word: Word) -> None:
         if callable(word.action):
@@ -300,13 +351,13 @@ class ForthInterpreter:
                     self._exec_token(inst)
                 elif isinstance(inst, Word):
                     self.execute_word(inst)
-                elif isinstance(inst ,int):
+                elif isinstance(inst, int):
                     raise RuntimeError("Unexpected int in the stack")
                 else:
                     raise RuntimeError("Unknown type of data in the stack")
 
     def _exec_token(self, token: str | Word) -> None:
-        logger.debug("exec token:%s",token)
+        logger.debug("exec token:%s", token)
         if isinstance(token, Word):
             logger.debug("token -> Word")
             self.execute_word(token)
@@ -344,8 +395,8 @@ class ForthInterpreter:
                     if word.immediate:
                         self.execute_word(self.dictionary[upper])
                     else:
-                        self.current_word_body.append(word)
+                        self._emit(word)
                 else:
-                    self.current_word_body.append(token)
+                    self._emit(token)
             else:
                 self._exec_token(token)
