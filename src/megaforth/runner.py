@@ -7,7 +7,7 @@
 import fileinput
 from logging import getLogger
 
-from .vm import ForthInterpreter
+from .vm import ForthError, ForthInterpreter
 
 logger = getLogger(__name__)
 
@@ -23,7 +23,11 @@ def repl() -> int:
                 break
             forth.eval(line)
             print("ok")
-        except (RuntimeError, ValueError) as e:
+        except ForthError as e:
+            print(f"Forth Error: {e}")
+            forth.reset_vm()
+            continue
+        except ValueError as e:
             print(f"Error: {e}")
             forth.compiling = False
         except (KeyboardInterrupt, EOFError):
@@ -39,7 +43,7 @@ def run_files(paths: list[str]) -> int:
             for line in files:
                 logger.debug("< %s", line)
                 forth.eval(line)
-        except (RuntimeError, ValueError) as e:
+        except (ForthError, ValueError) as e:
             logger.error("Error in %s:%d %s", files.filename(), files.filelineno(), e)
             return 1
         except OSError as e:

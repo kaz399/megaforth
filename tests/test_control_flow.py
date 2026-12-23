@@ -1,6 +1,6 @@
 import pytest
 
-from megaforth.vm import ForthInterpreter
+from megaforth.vm import ForthError, ForthInterpreter
 
 
 class TestComparisons:
@@ -99,15 +99,15 @@ class TestLoops:
 class TestControlFlowErrors:
     def test_then_without_if_raises_error(self) -> None:
         forth = ForthInterpreter()
-        with pytest.raises(RuntimeError):
+        with pytest.raises(ForthError):
             forth.eval(": BAD THEN ;")
 
     def test_else_without_if_raises_error(self) -> None:
         forth = ForthInterpreter()
-        with pytest.raises(RuntimeError):
+        with pytest.raises(ForthError):
             forth.eval(": BAD ELSE ;")
 
     def test_unclosed_if_raises_error_at_semicolon(self) -> None:
         forth = ForthInterpreter()
-        with pytest.raises(RuntimeError):
+        with pytest.raises(ForthError):
             forth.eval(": BAD IF 1 ;")
